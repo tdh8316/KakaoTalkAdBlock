@@ -1,0 +1,8 @@
+# Build outputs
+/target/
+/dist/
+
+# Local documentation and tooling
+/docs/
+/scripts/
+/KakaoTalk_AdBlock_*.md
