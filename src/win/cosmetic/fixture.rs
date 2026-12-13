@@ -18,13 +18,15 @@ use windows::{
 };
 
 use super::{
-    Journal, Process, Scheduler, capture, check, events::Registration, stable_after_apply, window,
+    Journal, Process, Scheduler, actions, apply_banner, capture, check, events::Registration,
+    stable_after_apply, window,
 };
 use crate::cosmetic::discovery::WindowId;
 
 type Class = (PCWSTR, WINDOW_STYLE);
 const MAIN: Class = (w!("EVA_Window_Dblclk"), WS_POPUP);
 const CHILD: Class = (w!("EVA_ChildWindow"), WS_CHILD);
+const LOCK: Class = (w!("EVA_ChildWindow_Dblclk"), WS_CHILD);
 const VIEW: Class = (w!("EVA_Window"), WS_CHILD);
 const LIST: Class = (w!("EVA_VH_ListControl_Dblclk"), WS_CHILD);
 const BROWSER: Class = (w!("Chrome_WidgetWin_0"), WS_CHILD);
@@ -53,7 +55,7 @@ impl Tree {
             classes: Vec::new(),
             handles: Vec::new(),
         };
-        for (name, _) in [MAIN, CHILD, VIEW, LIST, BROWSER] {
+        for (name, _) in [MAIN, CHILD, LOCK, VIEW, LIST, BROWSER] {
             let class = WNDCLASSW {
                 lpfnWndProc: Some(default_proc),
                 hInstance: instance,
@@ -71,27 +73,38 @@ impl Tree {
 
     fn create(
         &mut self,
-        (class, style): Class,
+        kind: Class,
         title: PCWSTR,
         parent: Option<HWND>,
         y: i32,
         height: i32,
+    ) -> Result<HWND> {
+        self.create_at(kind, title, parent, [0, y, WIDTH, height])
+    }
+
+    fn create_at(
+        &mut self,
+        (class, style): Class,
+        title: PCWSTR,
+        parent: Option<HWND>,
+        [x, y, width, height]: [i32; 4],
     ) -> Result<HWND> {
         let (extended, origin) = if style == WS_POPUP {
             (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, ORIGIN)
         } else {
             (Default::default(), 0)
         };
-        // SAFETY: Our own classes, literal strings and optional parent/owner from this tree only.
+        // SAFETY: Fixture classes or the built-in Edit class, literal strings and
+        // an optional parent/owner from this tree only.
         let hwnd = unsafe {
             CreateWindowExW(
                 extended,
                 class,
                 title,
                 style | WS_VISIBLE,
-                origin,
+                origin + x,
                 origin + y,
-                WIDTH,
+                width,
                 height,
                 parent,
                 None,
@@ -117,6 +130,28 @@ impl Tree {
         }
         Ok(popup)
     }
+
+    fn lock_view(&mut self, main: HWND) -> Result<HWND> {
+        let lock = self.create(LOCK, w!(""), Some(main), 0, HEIGHT - BAND)?;
+        let panel = self.create_at(CHILD, w!(""), Some(lock), [104, 244, 152, 32])?;
+        for index in 0..4 {
+            self.create_at(
+                (w!("Edit"), WS_CHILD),
+                w!(""),
+                Some(panel),
+                [index * 40, 0, 32, 32],
+            )?;
+        }
+        Ok(lock)
+    }
+
+    fn handle(&self, id: WindowId) -> HWND {
+        self.handles
+            .iter()
+            .copied()
+            .find(|h| WindowId(h.0 as usize) == id)
+            .expect("window belongs to the fixture")
+    }
 }
 
 impl Drop for Tree {
@@ -133,16 +168,16 @@ impl Drop for Tree {
     }
 }
 
-fn show(popup: HWND, visible: bool) -> Result<()> {
+fn show(target: HWND, visible: bool) -> Result<()> {
     let visibility = if visible {
         SWP_SHOWWINDOW
     } else {
         SWP_HIDEWINDOW
     };
-    // SAFETY: Only change visibility of the test popup. Never activate it.
+    // SAFETY: Only change visibility of a fixture window. Never activate it.
     unsafe {
         SetWindowPos(
-            popup,
+            target,
             None,
             0,
             0,
@@ -206,10 +241,11 @@ fn trial(
         );
     }
     let mut journal = Journal::new(process);
-    journal.hide(&banner.popup)?;
-    journal.hide(&banner.slot)?;
-    journal.expand(&banner.content, banner.slot.rect.bottom)?;
-    assert!(journal.intact() && stable_after_apply(process.info, &banner, capture(process)?));
+    assert!(apply_banner(&mut journal, &banner, || false)?);
+    assert!(
+        journal.intact(banner.expands_list())
+            && stable_after_apply(process.info, &banner, capture(process)?)
+    );
     let applied = start.elapsed();
     let undo = Instant::now();
     journal.restore()?;
@@ -252,9 +288,7 @@ fn compact_list_expands_to_the_slot_even_when_the_popup_is_shorter() -> Result<(
     assert_eq!(banner.popup.rect.bottom + 1, banner.slot.rect.bottom);
 
     let mut journal = Journal::new(&process);
-    journal.hide(&banner.popup)?;
-    journal.hide(&banner.slot)?;
-    journal.expand(&banner.content, banner.slot.rect.bottom)?;
+    assert!(apply_banner(&mut journal, &banner, || false)?);
     let applied = capture(&process)?;
     let content = applied
         .windows
@@ -262,9 +296,94 @@ fn compact_list_expands_to_the_slot_even_when_the_popup_is_shorter() -> Result<(
         .find(|w| w.id == banner.content.id)
         .unwrap();
     assert_eq!(content.rect.bottom, banner.slot.rect.bottom);
-    assert!(journal.intact() && stable_after_apply(process.info, &banner, applied));
+    assert!(
+        journal.intact(banner.expands_list()) && stable_after_apply(process.info, &banner, applied)
+    );
     journal.restore()?;
     assert_eq!(check(process.info, &capture(&process)?), Ok(banner));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a Windows desktop, run serially"]
+fn lock_and_unlock_preserve_the_input_panel_and_restore_the_list() -> Result<()> {
+    let _dpi = window::ThreadDpi::physical_pixels()?;
+    let process = fixture_process();
+    let mut tree = Tree::new()?;
+    tree.build(HEIGHT, BAND)?;
+    let mut journal = Journal::new(&process);
+    let list = check(process.info, &capture(&process)?).expect("list banner");
+    assert!(list.expands_list());
+    let main = tree.handle(list.main.id);
+    let content = tree.handle(list.content.id);
+    assert!(apply_banner(&mut journal, &list, || false)?);
+    assert!(stable_after_apply(process.info, &list, capture(&process)?));
+
+    // Change views while the list is expanded, reusing both banner windows.
+    show(content, false)?;
+    let first_lock_handle = tree.handles.len();
+    let lock = tree.lock_view(main)?;
+    let lock_state = || {
+        tree.handles[first_lock_handle..]
+            .iter()
+            .map(|&h| window::read(h, &process, true).expect("live lock control"))
+            .collect::<Vec<_>>()
+    };
+    let original = lock_state();
+    assert_eq!(original.len(), 6);
+    assert!(original.iter().all(|w| w.visible && w.style_visible));
+    assert!(!stable_after_apply(process.info, &list, capture(&process)?));
+    assert_eq!(
+        journal.restore_visible(&list.main)?,
+        actions::Restore::Complete
+    );
+    let locked = check(process.info, &capture(&process)?).expect("lock banner");
+    assert!(!locked.expands_list());
+    assert_eq!(locked.content.id, WindowId(lock.0 as usize));
+    assert_eq!(locked.popup, list.popup);
+    assert_eq!(locked.slot, list.slot);
+    assert_eq!(lock_state(), original);
+
+    assert!(apply_banner(&mut journal, &locked, || false)?);
+    let applied = capture(&process)?;
+    for id in [locked.popup.id, locked.slot.id] {
+        let hidden = applied.windows.iter().find(|w| w.id == id).unwrap();
+        assert!(!hidden.visible && !hidden.style_visible);
+    }
+    assert!(journal.intact(locked.expands_list()));
+    assert!(stable_after_apply(process.info, &locked, applied));
+    assert_eq!(lock_state(), original);
+    journal.restore()?;
+    let restored = capture(&process)?;
+    assert!(!actions::has_markers(&restored.windows));
+    assert_eq!(check(process.info, &restored).as_ref(), Ok(&locked));
+    assert_eq!(lock_state(), original);
+
+    // Unlock while the filter is active. The list must become eligible again.
+    assert!(apply_banner(&mut journal, &locked, || false)?);
+    show(lock, false)?;
+    show(content, true)?;
+    assert!(!stable_after_apply(
+        process.info,
+        &locked,
+        capture(&process)?
+    ));
+    assert_eq!(
+        journal.restore_visible(&locked.main)?,
+        actions::Restore::Complete
+    );
+    let unlocked = check(process.info, &capture(&process)?).expect("unlocked list banner");
+    assert_eq!(unlocked, list);
+    assert!(apply_banner(&mut journal, &unlocked, || false)?);
+    assert!(stable_after_apply(
+        process.info,
+        &unlocked,
+        capture(&process)?
+    ));
+    journal.restore()?;
+    let restored = capture(&process)?;
+    assert_eq!(check(process.info, &restored), Ok(list));
+    assert!(!actions::has_markers(&restored.windows));
     Ok(())
 }
 

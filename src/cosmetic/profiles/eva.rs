@@ -1,4 +1,4 @@
-//! EVA bottom popup and main list layout.
+//! EVA bottom popup, main list and lock screen layouts.
 
 use super::TitleHint;
 use crate::cosmetic::discovery::{Image, ProcessInfo, Relation, WindowSnapshot};
@@ -13,6 +13,18 @@ const POPUP_PATH: [&str; 5] = [
     "EVA_Window_Dblclk",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum View {
+    List,
+    Lock,
+}
+
+pub(crate) struct Controls<'a> {
+    pub slot: &'a WindowSnapshot,
+    pub content: &'a WindowSnapshot,
+    pub view: View,
+}
+
 /// Identify the owned browser path and the two direct children of the
 /// main window by role. Geometry alone cannot promote a browser to a banner.
 pub(crate) fn owned_controls<'a>(
@@ -20,7 +32,7 @@ pub(crate) fn owned_controls<'a>(
     main: &WindowSnapshot,
     path: &[&WindowSnapshot],
     windows: impl Iterator<Item = &'a WindowSnapshot>,
-) -> Option<(&'a WindowSnapshot, &'a WindowSnapshot)> {
+) -> Option<Controls<'a>> {
     if process.image != Image::KakaoTalk
         || process.version.is_none()
         || !process.standard_path
@@ -38,18 +50,29 @@ pub(crate) fn owned_controls<'a>(
     for child in windows.filter(|w| {
         w.visible && w.process == main.process && w.relation == Relation::Child { parent: main.id }
     }) {
-        if child.class != "EVA_ChildWindow" {
-            return None;
-        }
-        match child.title {
-            TitleHint::Unknown if slot.is_none() => slot = Some(child),
-            TitleHint::Other | TitleHint::OnlineMainView if content.is_none() => {
-                content = Some(child)
+        match (child.class.as_str(), child.title) {
+            ("EVA_ChildWindow", TitleHint::Unknown) if slot.is_none() => slot = Some(child),
+            ("EVA_ChildWindow", TitleHint::Other | TitleHint::OnlineMainView)
+                if content.is_none() =>
+            {
+                content = Some((child, View::List))
+            }
+            // This class is intentionally not queried for text. Its visible
+            // child hierarchy is verified separately before any mutation.
+            ("EVA_ChildWindow_Dblclk", TitleHint::Unknown | TitleHint::LockModeView)
+                if content.is_none() =>
+            {
+                content = Some((child, View::Lock))
             }
             _ => return None,
         }
     }
-    Some((slot?, content?))
+    let (content, view) = content?;
+    Some(Controls {
+        slot: slot?,
+        content,
+        view,
+    })
 }
 
 // Cap scaling at 400% even for an implausible DPI reading.
@@ -93,7 +116,7 @@ fn same_band(a: Rect, b: Rect, limit: u32) -> bool {
         && a.bottom.abs_diff(b.bottom) <= limit
 }
 
-/// Only check sizes after identifying a separate, visible list and an
+/// Only check sizes after identifying separate, visible content and an
 /// otherwise empty slot. All coordinates come from one physical-pixel scan.
 #[cfg(any(windows, test))]
 fn fits_layout(
@@ -158,7 +181,55 @@ fn popup_edge(popup: &WindowSnapshot, child: &WindowSnapshot) -> bool {
             && edge.right.abs_diff(edge.left) <= limit)
 }
 
-/// Confirm the list and reject any extra content that hiding either
+/// Match the separate lock panel using only classes and geometry. The
+/// controls remain untouched and their text never enters a window snapshot.
+#[cfg(any(windows, test))]
+fn lock_panel<'a>(
+    content: &WindowSnapshot,
+    windows: impl Iterator<Item = &'a WindowSnapshot> + Clone,
+) -> bool {
+    let children = |id| {
+        windows.clone().filter(move |w| {
+            w.visible
+                && w.process == content.process
+                && w.relation == Relation::Child { parent: id }
+        })
+    };
+    let mut panels = children(content.id);
+    let Some(panel) = panels.next() else {
+        return false;
+    };
+    if panels.next().is_some()
+        || panel.class != "EVA_ChildWindow"
+        || panel.title != TitleHint::Unknown
+        || panel.dpi != content.dpi
+        || !panel.rect.is_valid()
+        || !content.rect.contains(panel.rect)
+    {
+        return false;
+    }
+    let mut fields = Vec::with_capacity(4);
+    for field in children(panel.id) {
+        if fields.len() == 4
+            || field.class != "Edit"
+            || field.dpi != panel.dpi
+            || !field.rect.is_valid()
+            || !panel.rect.contains(field.rect)
+        {
+            return false;
+        }
+        fields.push(field.rect);
+    }
+    fields.sort_unstable_by_key(|r| r.left);
+    fields.len() == 4
+        && fields.windows(2).all(|pair| {
+            pair[0].right <= pair[1].left
+                && pair[0].top == pair[1].top
+                && pair[0].bottom == pair[1].bottom
+        })
+}
+
+/// Confirm the active view and reject any extra content that hiding either
 /// container would conceal, including a browser beside the known path.
 #[cfg(any(windows, test))]
 pub(crate) fn confirmed_controls<'a>(
@@ -166,17 +237,25 @@ pub(crate) fn confirmed_controls<'a>(
     main: &WindowSnapshot,
     path: &[&WindowSnapshot],
     windows: impl Iterator<Item = &'a WindowSnapshot> + Clone,
-) -> Option<(&'a WindowSnapshot, &'a WindowSnapshot)> {
-    let (slot, content) = owned_controls(process, main, path, windows.clone())?;
+) -> Option<Controls<'a>> {
+    let controls = owned_controls(process, main, path, windows.clone())?;
+    let Controls {
+        slot,
+        content,
+        view,
+    } = controls;
     let popup = *path.last()?;
     if slot.dpi != main.dpi
         || content.dpi != main.dpi
         || path
             .iter()
             .any(|w| w.dpi != popup.dpi || w.title != TitleHint::Unknown)
-        || windows
-            .clone()
-            .any(|w| w.visible && w.process == main.process && w.title == TitleHint::LockModeView)
+        || windows.clone().any(|w| {
+            w.visible
+                && w.process == main.process
+                && w.title == TitleHint::LockModeView
+                && w.id != content.id
+        })
         || !matches!(main.title, TitleHint::Other | TitleHint::OnlineMainView)
     {
         return None;
@@ -189,12 +268,16 @@ pub(crate) fn confirmed_controls<'a>(
     if children(slot.id).next().is_some() {
         return None;
     }
-    let list = children(content.id).any(|view| {
-        view.class == "EVA_Window"
-            && children(view.id)
-                .any(|child| child.class == "EVA_VH_ListControl_Dblclk" && child.rect.is_valid())
-    });
-    if !list {
+    let recognized = match view {
+        View::List => children(content.id).any(|view| {
+            view.class == "EVA_Window"
+                && children(view.id).any(|child| {
+                    child.class == "EVA_VH_ListControl_Dblclk" && child.rect.is_valid()
+                })
+        }),
+        View::Lock => lock_panel(content, windows.clone()),
+    };
+    if !recognized {
         return None;
     }
     for (index, node) in path.iter().enumerate() {
@@ -210,5 +293,5 @@ pub(crate) fn confirmed_controls<'a>(
             }
         }
     }
-    fits_layout(main, popup, path, slot, content).then_some((slot, content))
+    fits_layout(main, popup, path, slot, content).then_some(controls)
 }

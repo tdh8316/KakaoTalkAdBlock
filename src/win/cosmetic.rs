@@ -108,6 +108,26 @@ fn stable_after_apply(info: ProcessInfo, banner: &Banner, scan: Observation) -> 
     scan.skipped_windows == 0 && fits_client(banner) && banner.matches_applied(info, scan.windows)
 }
 
+fn apply_banner(
+    journal: &mut Journal<'_>,
+    banner: &Banner,
+    cancelled: impl Fn() -> bool,
+) -> Result<bool> {
+    for target in [&banner.popup, &banner.slot] {
+        if cancelled() {
+            return Ok(false);
+        }
+        journal.hide(target)?;
+    }
+    if cancelled() {
+        return Ok(false);
+    }
+    if banner.expands_list() {
+        journal.expand(&banner.content, banner.slot.rect.bottom)?;
+    }
+    Ok(true)
+}
+
 fn monitor(
     process: &Process,
     journal: &mut Journal<'_>,
@@ -136,7 +156,9 @@ fn monitor(
                 request.report(Status::Paused);
                 continue;
             }
-            if journal.intact() && stable_after_apply(process.info, banner, capture(process)?) {
+            if journal.intact(banner.expands_list())
+                && stable_after_apply(process.info, banner, capture(process)?)
+            {
                 request.report(Status::Applied);
                 continue;
             }
@@ -180,19 +202,12 @@ fn monitor(
             schedule.notify(now);
             continue;
         }
-        if request.cancelled() {
+        if !apply_banner(journal, &banner, || request.cancelled())? {
             break;
         }
-        journal.hide(&banner.popup)?;
-        if request.cancelled() {
-            break;
-        }
-        journal.hide(&banner.slot)?;
-        if request.cancelled() {
-            break;
-        }
-        journal.expand(&banner.content, banner.slot.rect.bottom)?;
-        if !journal.intact() || !stable_after_apply(process.info, &banner, capture(process)?) {
+        if !journal.intact(banner.expands_list())
+            || !stable_after_apply(process.info, &banner, capture(process)?)
+        {
             if journal.owner_paused(&banner.main) {
                 active = Some(banner);
                 request.report(Status::Paused);

@@ -240,6 +240,34 @@ fn confirmed_list() -> Vec<WindowSnapshot> {
     windows
 }
 
+fn locked_view() -> Vec<WindowSnapshot> {
+    let mut windows = eva_fixture();
+    windows[1] = window(2, 1, "EVA_ChildWindow_Dblclk", TitleHint::Unknown, 50, 730);
+    windows.push(window(
+        9,
+        2,
+        "EVA_ChildWindow",
+        TitleHint::Unknown,
+        240,
+        360,
+    ));
+    for (index, left) in [-95, -45, 5, 55].into_iter().enumerate() {
+        let mut edit = window(10 + index, 9, "Edit", TitleHint::Unknown, 280, 320);
+        edit.rect.left = left;
+        edit.rect.right = left + 40;
+        windows.push(edit);
+    }
+    windows
+}
+
+fn hide_eva_banner(windows: &mut [WindowSnapshot]) {
+    for w in &mut windows[2..8] {
+        w.visible = false;
+    }
+    windows[2].style_visible = false;
+    windows[3].style_visible = false;
+}
+
 const EVA_CLIENT: ProcessInfo = ProcessInfo {
     version: Some([1, 2, 3, 4]),
     ..CLIENT
@@ -256,6 +284,7 @@ fn requires_checked_image_and_exact_owned_list_layout() {
     let detector = Detector::for_checked_image(EVA_CLIENT, &windows);
     assert_eq!(detector.detect(leaf), Detection::ConfirmedAd);
     let banner = detector.banner().unwrap();
+    assert!(banner.expands_list());
     assert_eq!(
         (
             banner.main.id,
@@ -350,6 +379,76 @@ fn a_visible_nested_lock_view_vetoes_the_list_even_during_a_transition() {
     assert!(!allowed(&windows));
     windows[10].visible = false;
     assert!(allowed(&windows));
+}
+
+#[test]
+fn locked_view_hides_only_the_banner_and_rechecks_the_unchanged_panel() {
+    for title in [TitleHint::Unknown, TitleHint::LockModeView] {
+        let mut windows = locked_view();
+        windows[1].title = title;
+        let detector = Detector::for_checked_image(EVA_CLIENT, &windows);
+        let banner = detector.banner().unwrap();
+        assert!(!banner.expands_list());
+        assert_eq!(detector.detect(WindowId(8)), Detection::ConfirmedAd);
+        assert_eq!(
+            (banner.popup.id, banner.slot.id),
+            (WindowId(4), WindowId(3))
+        );
+        assert!(!banner.matches_applied(EVA_CLIENT, windows.clone()));
+
+        let mut applied = windows.clone();
+        hide_eva_banner(&mut applied);
+        assert!(banner.matches_applied(EVA_CLIENT, applied.clone()));
+        applied[1].rect.bottom = banner.slot.rect.bottom;
+        assert!(!banner.matches_applied(EVA_CLIENT, applied.clone()));
+        applied[1].rect = banner.content.rect;
+        applied.pop();
+        assert!(!banner.matches_applied(EVA_CLIENT, applied));
+    }
+}
+
+#[test]
+fn lock_detection_requires_a_complete_separate_row_of_four_edits() {
+    #[track_caller]
+    fn reject(change: fn(&mut Vec<WindowSnapshot>)) {
+        let mut windows = locked_view();
+        change(&mut windows);
+        assert!(!approved(&windows));
+    }
+    reject(|w| w[1].class = "EVA_ChildWindow".into());
+    reject(|w| w[9].class = "Static".into());
+    reject(|w| w[9].visible = false);
+    reject(|w| w[9].dpi += 1);
+    reject(|w| w[9].rect = w[10].rect);
+    reject(|w| {
+        w[9].rect.top = 320;
+        w[9].rect.bottom = 360;
+    });
+    reject(|w| w[9].rect.top = w[8].rect.top - 1);
+    reject(|w| w[9].process.pid += 1);
+    reject(|w| w.push(window(14, 9, "Edit", TitleHint::Unknown, 280, 320)));
+    reject(|w| w.push(window(14, 3, "Edit", TitleHint::Unknown, 750, 790)));
+}
+
+#[test]
+fn switching_from_lock_to_list_invalidates_the_previous_banner() {
+    let mut windows = locked_view();
+    let mut list = window(14, 1, "EVA_ChildWindow", TitleHint::OnlineMainView, 50, 730);
+    list.visible = false;
+    windows.push(list);
+    let detector = Detector::for_checked_image(EVA_CLIENT, &windows);
+    let locked = detector.banner().unwrap();
+    let mut mixed = windows.clone();
+    mixed.last_mut().unwrap().visible = true;
+    assert!(!approved(&mixed));
+
+    let mut unlocked = confirmed_list();
+    let normal = Detector::for_checked_image(EVA_CLIENT, &unlocked);
+    let list = normal.banner().unwrap().clone();
+    hide_eva_banner(&mut unlocked);
+    unlocked[1].rect.bottom = list.slot.rect.bottom;
+    assert!(list.matches_applied(EVA_CLIENT, unlocked.clone()));
+    assert!(!locked.matches_applied(EVA_CLIENT, unlocked));
 }
 
 #[test]

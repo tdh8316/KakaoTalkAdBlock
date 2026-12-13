@@ -25,12 +25,17 @@ pub(crate) struct Banner {
     pub popup: WindowSnapshot,
     pub slot: WindowSnapshot,
     pub content: WindowSnapshot,
+    view: eva::View,
     pub browser: WindowId,
     pub descendants: Vec<WindowSnapshot>,
 }
 
 #[cfg(any(windows, test))]
 impl Banner {
+    pub(crate) fn expands_list(&self) -> bool {
+        self.view == eva::View::List
+    }
+
     pub(crate) fn matches_applied(
         &self,
         info: ProcessInfo,
@@ -53,7 +58,7 @@ impl Banner {
                 }
                 w.visible = true;
                 w.style_visible = true;
-            } else if w.id == self.content.id {
+            } else if w.id == self.content.id && self.expands_list() {
                 if w.rect.bottom != self.slot.rect.bottom {
                     return false;
                 }
@@ -135,7 +140,7 @@ impl<'a> Detector<'a> {
                 return None;
             };
             let main = self.get(id)?;
-            let (slot, content) = eva::confirmed_controls(
+            let controls = eva::confirmed_controls(
                 self.process,
                 main,
                 &path,
@@ -144,8 +149,9 @@ impl<'a> Detector<'a> {
             Some(Banner {
                 main: main.clone(),
                 popup: popup.clone(),
-                slot: slot.clone(),
-                content: content.clone(),
+                slot: controls.slot.clone(),
+                content: controls.content.clone(),
+                view: controls.view,
                 browser: leaf.id,
                 descendants: path.into_iter().rev().skip(1).cloned().collect(),
             })

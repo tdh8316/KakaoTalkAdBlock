@@ -281,7 +281,7 @@ fn restores_a_popup_with_a_one_pixel_bottom_border() -> Result<()> {
     journal.hide(popup)?;
     journal.hide(slot)?;
     journal.expand(content, slot.rect.bottom)?;
-    assert!(journal.intact());
+    assert!(journal.intact(true));
     assert_eq!(journal.restore_visible(root)?, Restore::Complete);
     assert_eq!(fixture.snapshot(&process), before);
     Ok(())
@@ -343,7 +343,7 @@ fn a_destroyed_child_does_not_prevent_restoration_of_the_remaining_windows() -> 
     journal.hide(&slot)?;
     journal.expand(&content, slot.rect.bottom)?;
     drop(fixture.content);
-    assert!(!journal.intact());
+    assert!(!journal.intact(true));
     assert_eq!(journal.restore_visible(&root)?, Restore::Complete);
     assert_eq!(read(fixture.slot.0, &process, true), Some(slot));
     assert_eq!(read(fixture.popup.0, &process, false), Some(popup));

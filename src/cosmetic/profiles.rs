@@ -7,7 +7,7 @@ pub(super) mod eva;
 #[cfg(windows)]
 pub(crate) use eva::aligned_bottom;
 
-pub const RULE_VERSION: u32 = 5;
+pub const RULE_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {

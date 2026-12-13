@@ -234,13 +234,13 @@ impl<'a> Journal<'a> {
         Ok(())
     }
 
-    pub(super) fn intact(&self) -> bool {
-        // A deferred popup alone is not a complete banner, even if the client
-        // independently hid its slot while the owner was minimized.
-        self.entries.len() == 3
-            && self.entries.iter().all(|entry| {
+    pub(super) fn intact(&self, expands_list: bool) -> bool {
+        // Both views hide the popup and slot. Only a list owns a height change.
+        self.entries.len() == 2 + usize::from(expands_list)
+            && self.entries.iter().enumerate().all(|(index, entry)| {
                 let before = &entry.original;
                 entry.committed
+                    && matches!(entry.change, Change::Height(_)) == (index == 2)
                     && marked(hwnd(before.id))
                     && self.current(before).is_some_and(|now| {
                         applied(&now, before, entry.change) && now.dpi == before.dpi
