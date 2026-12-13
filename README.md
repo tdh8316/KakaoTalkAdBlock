@@ -1,14 +1,17 @@
 # KakaoTalk AdBlock
 
 KakaoTalk AdBlock is a utility for KakaoTalk on Windows.
-It hides the banner below the Friends or Chats list, runs without administrator privileges, and leaves the KakaoTalk executable untouched.
+It hides the bottom banner in Friends, Chats, and KakaoTalk's lock screen. It runs without administrator privileges and leaves the KakaoTalk executable untouched.
 
 ## Quick start
+
+Download `KakaoTalkAdBlock.exe` from [Releases](https://github.com/tdh8316/KakaoTalkAdBlock/releases) and run it from a permanent folder.
+The single executable includes the [MIT license](LICENSE) and third-party notices. No installation or additional downloads are required.
 
 The interface is in Korean. The steps below include the on-screen labels.
 
 1. Open KakaoTalk AdBlock and click the switch next to **하단 광고 차단** (Block bottom banner). If KakaoTalk isn't running, the app waits for it to start.
-2. Look for **광고 차단 중** (Blocking active). This means the banner is hidden and the list has expanded.
+2. Look for **광고 차단 중** (Blocking active). Now the banner is hidden in KakaoTalk's Friends, Chats, and lock screen.
 3. Close the settings window to keep the app running in the system tray. Click its tray icon to reopen settings.
 
 Turn the switch off to restore the original layout, including ads.

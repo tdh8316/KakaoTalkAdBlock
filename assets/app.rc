@@ -1,1 +1,32 @@
+#include <winver.h>
+
 1 ICON "assets/app.ico"
+LICENSE RCDATA "LICENSE"
+#ifdef EMBED_THIRD_PARTY_NOTICES
+THIRD_PARTY_NOTICES RCDATA "THIRD-PARTY-NOTICES.txt"
+#endif
+
+1 VERSIONINFO
+FILEVERSION APP_VERSION_MAJOR,APP_VERSION_MINOR,APP_VERSION_PATCH,0
+PRODUCTVERSION APP_VERSION_MAJOR,APP_VERSION_MINOR,APP_VERSION_PATCH,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "KakaoTalk AdBlock"
+            VALUE "FileVersion", APP_VERSION_STR
+            VALUE "InternalName", "KakaoTalkAdBlock"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Donghyeok Tak"
+            VALUE "OriginalFilename", "KakaoTalkAdBlock.exe"
+            VALUE "ProductName", "KakaoTalk AdBlock"
+            VALUE "ProductVersion", APP_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
